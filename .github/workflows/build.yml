@@ -15,6 +15,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Unpack source zip (used when the zip was uploaded instead of loose files)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path requirements.txt)) {
+            $zip = Get-ChildItem -Filter *.zip | Select-Object -First 1
+            if (-not $zip) { throw "Neither requirements.txt nor a .zip file found in the repository root. Upload PaperReveal-source.zip." }
+            Expand-Archive -Path $zip.FullName -DestinationPath _src -Force
+            $req = Get-ChildItem -Path _src -Recurse -Filter requirements.txt | Select-Object -First 1
+            if (-not $req) { throw "requirements.txt not found inside the zip." }
+            Get-ChildItem -Path $req.Directory.FullName -Force | ForEach-Object { Copy-Item $_.FullName -Destination . -Recurse -Force }
+          }
+          Get-ChildItem
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
