@@ -1,0 +1,82 @@
+name: Build PaperReveal (Windows exe)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller==6.10.0
+
+      - name: Download handwriting fonts (optional - failures are ignored)
+        shell: bash
+        run: |
+          mkdir -p app/assets/fonts
+          base=https://github.com/google/fonts/raw/main/ofl
+          get() { curl -fsSL "$base/$1" -o "app/assets/fonts/$(basename "$1")" || echo "skipped $1"; }
+          get atma/Atma-Regular.ttf
+          get galada/Galada-Regular.ttf
+          get reeniebeanie/ReenieBeanie-Regular.ttf
+          get nanumpenscript/NanumPenScript-Regular.ttf
+          get homemadeapple/HomemadeApple-Regular.ttf
+          get coveredbyyourgrace/CoveredByYourGrace.ttf
+          get shadowsintolight/ShadowsIntoLight.ttf
+          find app/assets/fonts -type f -size -2k -delete
+          ls -la app/assets/fonts
+
+      - name: Fetch Unity Capture (open-source virtual camera driver, no OBS needed)
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/schellingb/UnityCapture.git _uc
+          mkdir -p app/assets/unitycapture
+          find _uc -iname 'UnityCaptureFilter*.dll' -exec cp {} app/assets/unitycapture/ \;
+          cp _uc/LICENSE* app/assets/unitycapture/ 2>/dev/null || true
+          ls -la app/assets/unitycapture
+          if ! ls app/assets/unitycapture/*.dll >/dev/null 2>&1; then
+            echo "::warning::Unity Capture DLLs not found - the app will fall back to OBS Virtual Camera"
+          fi
+
+      - name: Build exe with PyInstaller
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name PaperReveal
+          --icon app/assets/icon.ico
+          --add-data "app/assets;app/assets"
+          --collect-submodules pyvirtualcam
+          --collect-binaries pyvirtualcam
+          --exclude-module tkinter
+          run_app.py
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          Copy-Item README.md dist/PaperReveal/README.md
+          Compress-Archive -Path dist/PaperReveal -DestinationPath PaperReveal-win64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PaperReveal-win64
+          path: PaperReveal-win64.zip
+
+      - name: Attach to GitHub Release (only for v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PaperReveal-win64.zip
