@@ -1,95 +1,28 @@
-name: Build PaperReveal (Windows exe)
-
+name: Build Android APK
 on:
   workflow_dispatch:
   push:
     branches: [main, master]
-    tags: ['v*']
-
-permissions:
-  contents: write
-
 jobs:
-  build:
-    runs-on: windows-latest
+  apk:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Unpack source zip (used when the zip was uploaded instead of loose files)
-        shell: pwsh
+      - name: Unzip project
         run: |
-          if (-not (Test-Path requirements.txt)) {
-            $zip = Get-ChildItem -Filter *.zip | Select-Object -First 1
-            if (-not $zip) { throw "Neither requirements.txt nor a .zip file found in the repository root. Upload PaperReveal-source.zip." }
-            Expand-Archive -Path $zip.FullName -DestinationPath _src -Force
-            $req = Get-ChildItem -Path _src -Recurse -Filter requirements.txt | Select-Object -First 1
-            if (-not $req) { throw "requirements.txt not found inside the zip." }
-            Get-ChildItem -Path $req.Directory.FullName -Force | ForEach-Object { Copy-Item $_.FullName -Destination . -Recurse -Force }
-          }
-          Get-ChildItem
-
-      - uses: actions/setup-python@v5
+          unzip -o PhoneReveal.zip -d _src
+          cp -r _src/PhoneReveal/. .
+      - uses: actions/setup-java@v4
         with:
-          python-version: '3.11'
-          cache: pip
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install pyinstaller==6.10.0
-
-      - name: Download handwriting fonts (optional - failures are ignored)
-        shell: bash
-        run: |
-          mkdir -p app/assets/fonts
-          base=https://github.com/google/fonts/raw/main/ofl
-          get() { curl -fsSL "$base/$1" -o "app/assets/fonts/$(basename "$1")" || echo "skipped $1"; }
-          get atma/Atma-Regular.ttf
-          get galada/Galada-Regular.ttf
-          get reeniebeanie/ReenieBeanie-Regular.ttf
-          get nanumpenscript/NanumPenScript-Regular.ttf
-          get homemadeapple/HomemadeApple-Regular.ttf
-          get coveredbyyourgrace/CoveredByYourGrace.ttf
-          get shadowsintolight/ShadowsIntoLight.ttf
-          find app/assets/fonts -type f -size -2k -delete
-          ls -la app/assets/fonts
-
-      - name: Fetch Unity Capture (open-source virtual camera driver, no OBS needed)
-        shell: bash
-        run: |
-          git clone --depth 1 https://github.com/schellingb/UnityCapture.git _uc
-          mkdir -p app/assets/unitycapture
-          find _uc -iname 'UnityCaptureFilter*.dll' -exec cp {} app/assets/unitycapture/ \;
-          cp _uc/LICENSE* app/assets/unitycapture/ 2>/dev/null || true
-          ls -la app/assets/unitycapture
-          if ! ls app/assets/unitycapture/*.dll >/dev/null 2>&1; then
-            echo "::warning::Unity Capture DLLs not found - the app will fall back to OBS Virtual Camera"
-          fi
-
-      - name: Build exe with PyInstaller
-        run: >
-          pyinstaller --noconfirm --clean --windowed --name PaperReveal
-          --icon app/assets/icon.ico
-          --add-data "app/assets;app/assets"
-          --collect-submodules pyvirtualcam
-          --collect-binaries pyvirtualcam
-          --exclude-module tkinter
-          run_app.py
-
-      - name: Package zip
-        shell: pwsh
-        run: |
-          Copy-Item README.md dist/PaperReveal/README.md
-          Compress-Archive -Path dist/PaperReveal -DestinationPath PaperReveal-win64.zip
-
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Download OpenCV.js into the app
+        run: curl -fL --retry 3 https://docs.opencv.org/4.9.0/opencv.js -o app/src/main/assets/opencv.js
+      - run: gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: PaperReveal-win64
-          path: PaperReveal-win64.zip
-
-      - name: Attach to GitHub Release (only for v* tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: PaperReveal-win64.zip
+          name: PaperReveal-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
